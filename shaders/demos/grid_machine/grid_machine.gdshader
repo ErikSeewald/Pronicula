@@ -26,6 +26,9 @@ group_uniforms grid_lines;
 uniform vec3 grid_line_color: source_color = vec3(0.1);
 uniform float grid_line_thickness: hint_range(0.0, 0.1, 0.001) = 0.03;
 
+group_uniforms gears;
+uniform float gear_hole_size = 0.05;
+
 
 // ---------------------
 // ------- GENES -------
@@ -123,22 +126,90 @@ vec3 draw_square_outline(vec2 coords_in_square, vec2 line_thickness, vec3 cur_co
 // - gene: The fragment's grid gene
 // - square_id: The 1x1 square that the fragment falls onto
 // - coords_in_square: The [0.0, 1.0] coordinates within the 1x1 that the fragment falls onto
-// - coords_in_gene: The [0.0, 1.0] coordinates within the gene.dimensions square that the fragment falls onto
+// - coords_in_tile: The [0.0, 1.0] coordinates within the gene.dimensions tile that the fragment falls onto
 // - cur_col: The fragments current color
-vec3 draw_grid(Gene gene, vec2 square_id, vec2 coords_in_square, vec2 coords_in_gene, vec3 cur_col)
+vec3 draw_grid(Gene gene, vec2 square_id, vec2 coords_in_square, vec2 coords_in_tile, vec3 cur_col)
 {	
 	if (debug_show_genes) { cur_col = gene.color; }
 	
-	// Since coords_in_gene may be stretched compared to a 1x1 square, the line thickness
+	// Since coords_in_tile may be stretched compared to a 1x1 square, the line thickness
 	// needs to be adjusted to the gene's dimensions
 	vec2 line_thickness = vec2(grid_line_thickness) / gene.dimensions;
-	cur_col = draw_square_outline(coords_in_gene, line_thickness, cur_col);
+	cur_col = draw_square_outline(coords_in_tile, line_thickness, cur_col);
 	
 	// Debug: Show the coordinates of the square id
 	switch (debug_square_id)
 	{
 		case 1: cur_col = debug_draw_int_5_digits(int(square_id.x), coords_in_square); break;
 		case 2: cur_col = debug_draw_int_5_digits(int(square_id.y), coords_in_square); break;
+	}
+	
+	return cur_col;
+}
+
+// Samples the gear tile based on the given uv coordinates and returns 
+// the new color based on the given current color.
+// Uses the given tile-specific rng seed of the fragment to determine
+// local randomness like different gear teeth counts between different tiles.
+vec3 sample_gear_tile(vec2 uv, vec2 tile_rng, vec3 cur_col)
+{	
+	// Center UV
+	uv -= vec2(0.5);
+	
+	// Rotate the uv with a random speed and offset in a random direction
+	// (Rehash the previous value each time to make it seem independent)
+	float time_offset = hash_vec2_float(tile_rng, seed);
+	float speed = hash(time_offset, seed);
+	float step_length = hash(speed, seed) * 4.0;
+	float stepped_time = mod(time, step_length * 2.0) <= step_length ? 
+		time - mod(time, step_length) : 
+		(time - step_length) + mod(time - step_length, step_length);
+	float direction = hash(step_length, seed) > 0.5 ? 1.0 : -1.0;
+	uv = rotate_around_origin(uv, stepped_time * speed * direction + time_offset);
+	
+	// Random number of teeth based on tile id
+	// ("half" because one oriented box creates two teeth)
+	float rand = hash_vec2_float(tile_rng, seed);
+	int teeth_half = int(rand * 3.0) + 3;
+	
+	// Add teeth by rotating oriented boxes around the circle
+	float angle = PI / float(teeth_half);
+	float gear_teeth = SDF_UNION_IDENTITY_ELEMENT;
+	for (int i = 0; i < teeth_half; i++)
+	{
+		const vec2 box = vec2(0.3);
+		float a = float(i) * angle;
+		vec2 rotated_box = rotate_around_origin(box, a);
+		float tooth = -sd_oriented_box(uv, -rotated_box, rotated_box, 0.15);
+		gear_teeth = sdf_union(vec2(gear_teeth, tooth));
+	}
+	
+	// Add base circle to teeth
+	float gear_circle = -sd_circle(uv, 0.3);
+	float alpha = sdf_union(vec2(gear_circle, gear_teeth));
+	
+	// Cut out the inner hole
+	// (Hash rand again so size does not look related to teeth count)
+	float inner_size = gear_hole_size + (hash(rand, seed) * 0.1);
+	float gear_hole = sd_circle(uv, inner_size);
+	alpha = alpha * gear_hole;
+	
+	// Use a random color
+	//vec3 gear_col = vec3(hash_vec2_vec2(floor(coords), seed), hash(rand, seed));
+	vec3 gear_col = vec3(0.0);
+	return mask_aa(cur_col, gear_col, alpha);
+}
+
+// Draws the animations inside of the grid cells on top of the given current color and returns the new color.
+// - gene: The fragment's grid gene
+// - tile_rng: A tile-specific seed for randomness, based on the tile coordinates
+// - coords_in_tile: The [0.0, 1.0] coordinates within the gene.dimensions tile that the fragment falls onto
+// - cur_col: The fragments current color
+vec3 draw_tiles(Gene gene, vec2 coords_in_tile, vec2 tile_rng, vec3 cur_col)
+{
+	if (gene.dimensions == GENE_1x1.dimensions)
+	{
+		return sample_gear_tile(coords_in_tile, tile_rng, cur_col);
 	}
 	
 	return cur_col;
@@ -155,8 +226,10 @@ void fragment()
 	// Get the gene for the square and the fragment's scaled coordinates
 	// within the rectangle defined by the gene dimensions
 	Gene gene = get_gene(square_id);
-	vec2 coords_in_gene = fract(coords / gene.dimensions);
+	vec2 coords_in_tile = fract(coords / gene.dimensions);
+	vec2 tile_rng = floor(coords / gene.dimensions); // Seed for tile-specific randomness
 	
 	COLOR.rgb = vec3(1.0);
-	COLOR.rgb = draw_grid(gene, square_id, coords_in_square, coords_in_gene, COLOR.rgb);
+	COLOR.rgb = draw_tiles(gene, coords_in_tile, tile_rng, COLOR.rgb);
+	COLOR.rgb = draw_grid(gene, square_id, coords_in_square, coords_in_tile, COLOR.rgb);
 }
