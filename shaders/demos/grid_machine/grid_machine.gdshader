@@ -27,7 +27,8 @@ uniform vec3 grid_line_color: source_color = vec3(0.1);
 uniform float grid_line_thickness: hint_range(0.0, 0.1, 0.001) = 0.03;
 
 group_uniforms gears;
-uniform float gear_hole_size = 0.05;
+uniform float gear_hole_size = 0.05; // Controls the average size of the inner hole of the gears
+uniform float gear_step_length_factor = 2.0; // Controls the average amount of time between gear steps
 
 
 // ---------------------
@@ -160,42 +161,51 @@ vec3 sample_gear_tile(vec2 uv, vec2 tile_rng, vec3 cur_col)
 	// (Rehash the previous value each time to make it seem independent)
 	float time_offset = hash_vec2_float(tile_rng, seed);
 	float speed = hash(time_offset, seed);
-	float step_length = hash(speed, seed) * 4.0;
-	float stepped_time = mod(time, step_length * 2.0) <= step_length ? 
-		time - mod(time, step_length) : 
-		(time - step_length) + mod(time - step_length, step_length);
+	
+	// Rotation is done with steps where the gear stops and then starts turning again.
+	// To account for random step_length, stepped_time is sampled 
+	float stepped_time;
+	float step_length = hash(speed, seed) * gear_step_length_factor;
+	bool is_stopped = mod(time, step_length * 2.0) <= step_length; // Always stopped 50% of the time
+	if (is_stopped) { stepped_time = time - mod(time, step_length); } // Cancle out extra time until no longer stopped
+	else 
+	{ 
+		// Subtract step_length to start time at the stopped position and add 
+		// time since the gear started moving again to make it moves at double speed to
+		// reach the next stopped position smoothly
+		stepped_time = time - step_length + mod(time, step_length); 
+	 }
+		
 	float direction = hash(step_length, seed) > 0.5 ? 1.0 : -1.0;
 	uv = rotate_around_origin(uv, stepped_time * speed * direction + time_offset);
 	
-	// Random number of teeth based on tile id
+	// Random number of teeth based on hashed tile_rng
 	// ("half" because one oriented box creates two teeth)
-	float rand = hash_vec2_float(tile_rng, seed);
-	int teeth_half = int(rand * 3.0) + 3;
+	int num_teeth_half = int(time_offset * 3.0) + 3;
 	
 	// Add teeth by rotating oriented boxes around the circle
-	float angle = PI / float(teeth_half);
+	float angle = PI / float(num_teeth_half); // Not 2.0*PI since its also only half of num teeth
 	float gear_teeth = SDF_UNION_IDENTITY_ELEMENT;
-	for (int i = 0; i < teeth_half; i++)
+	for (int i = 0; i < num_teeth_half; i++)
 	{
-		const vec2 box = vec2(0.3);
-		float a = float(i) * angle;
-		vec2 rotated_box = rotate_around_origin(box, a);
-		float tooth = -sd_oriented_box(uv, -rotated_box, rotated_box, 0.15);
+		const vec2 box = vec2(0.3); // Bottom right of the box when centered around [0,0]
+		const float box_width = 0.15;
+		vec2 rotated_box = rotate_around_origin(box, float(i) * angle);
+		float tooth = -sd_oriented_box(uv, -rotated_box, rotated_box, box_width);
 		gear_teeth = sdf_union(vec2(gear_teeth, tooth));
 	}
 	
 	// Add base circle to teeth
-	float gear_circle = -sd_circle(uv, 0.3);
+	const float gear_circle_size = 0.3;
+	float gear_circle = -sd_circle(uv, gear_circle_size);
 	float alpha = sdf_union(vec2(gear_circle, gear_teeth));
 	
 	// Cut out the inner hole
-	// (Hash rand again so size does not look related to teeth count)
-	float inner_size = gear_hole_size + (hash(rand, seed) * 0.1);
+	// (Scale it based on speed. I just thought it looked nice.)
+	float inner_size = gear_hole_size + (speed * 0.1);
 	float gear_hole = sd_circle(uv, inner_size);
 	alpha = alpha * gear_hole;
 	
-	// Use a random color
-	//vec3 gear_col = vec3(hash_vec2_vec2(floor(coords), seed), hash(rand, seed));
 	vec3 gear_col = vec3(0.0);
 	return mask_aa(cur_col, gear_col, alpha);
 }

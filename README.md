@@ -175,6 +175,11 @@ Based on the tiles, the shader does three passes:
 2. Sample the fragment's tile-specific animation
 3. Overlay grid lines on top to separate the tiles
 
+The following things can be displayed in the tiles (very brief explanations, read the [code](/shaders/demos/grid_machine/grid_machine.gdshader) for more documentation):
+- **1x1 Tiles**:
+    - *Gears*: Gears of different teeth counts, rotation speeds, rotation directions, etc. moving independently with a stepped sequence.
+    Half of the time, the gear is stopped, the other half it is moving. How long these steps are is also random. Sampled statelessly using modulo operations.
+
 ## Switching Tiles
 A grid of tiles where two tiles periodically switch places with a little moving animation.
 Tiles are rendered with polygons of different colors and vertex counts inside.
